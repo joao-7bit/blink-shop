@@ -6,13 +6,13 @@
   <title>BlinkShop | Marketplace</title>
   <meta name="description" content="BlinkShop: demonstração de uma loja online de produtos.">
   <link rel="icon" type="image/png" href="../assets/blink-shop-logo.png">
-  <link rel="stylesheet" href="../style.css?v=brand-organized-1">
+  <link rel="stylesheet" href="../style.css?v=seller-branding-2">
 </head>
 <body>
 
 <header class="topbar">
-  <a class="logo" href="#" onclick="showPage('home')" aria-label="Blink Shop - início">
-    <img class="brand-logo" src="../assets/blink-shop-logo.png" alt="Logo Blink Shop" width="50" height="50">
+  <a id="brandLink" class="logo" href="#" onclick="showPage('home')" aria-label="Blink Shop - início">
+    <img id="brandLogo" class="brand-logo" src="../assets/blink-shop-logo.png" alt="Logo Blink Shop" width="50" height="50">
   </a>
 
   <button id="accountButton" class="account-button" type="button" onclick="showPage('account')" aria-label="Entrar ou criar uma conta">
@@ -43,7 +43,7 @@
     <button class="nav-button" type="button" data-page="chat" onclick="showPage('chat')">
       <svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11.5a7.5 7.5 0 0 1-7.5 7.5H6l-3 2v-9.5a7.5 7.5 0 1 1 17 0Z"/><path d="M8 11h.01M12 11h.01M16 11h.01"/></svg><b>Chat</b>
     </button>
-    <button class="nav-button" type="button" data-page="admin" onclick="showPage('admin')">
+    <button id="sellerNavButton" class="nav-button" type="button" data-page="admin" onclick="showPage('admin')">
       <svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8Z"/><path d="m19.4 15 .1.1a1.7 1.7 0 1 1-2.4 2.4l-.1-.1a1.7 1.7 0 0 0-2.9 1.2v.2a1.7 1.7 0 1 1-3.4 0v-.2a1.7 1.7 0 0 0-2.9-1.2l-.1.1a1.7 1.7 0 1 1-2.4-2.4l.1-.1a1.7 1.7 0 0 0-1.2-2.9H4a1.7 1.7 0 1 1 0-3.4h.2a1.7 1.7 0 0 0 1.2-2.9l-.1-.1a1.7 1.7 0 1 1 2.4-2.4l.1.1a1.7 1.7 0 0 0 2.9-1.2V4a1.7 1.7 0 1 1 3.4 0v.2a1.7 1.7 0 0 0 2.9 1.2l.1-.1a1.7 1.7 0 1 1 2.4 2.4l-.1.1a1.7 1.7 0 0 0 1.2 2.9h.2a1.7 1.7 0 1 1 0 3.4h-.2a1.7 1.7 0 0 0-1.2.9Z"/></svg><b>Admin</b>
     </button>
     <button class="nav-button cart-button" type="button" data-page="cart" onclick="showPage('cart')">
@@ -142,6 +142,18 @@
             <div id="sellerStoreRow" class="account-field-row" hidden>
               <label for="authStoreName">Nome da loja</label>
               <input id="authStoreName" class="field" type="text" autocomplete="organization" minlength="2" placeholder="Nome da sua loja">
+              <label for="authStoreLogo">Logo da loja (opcional)</label>
+              <input id="authStoreLogo" class="field" type="file" accept="image/png,image/jpeg,image/webp">
+              <p id="sellerLogoMessage" class="seller-logo-status" role="status" aria-live="polite">
+                Escolha uma imagem do computador ou celular. PNG, JPG ou WebP de até 3 MB; ela será salva somente neste navegador.
+              </p>
+              <div id="sellerLogoPreviewRow" class="seller-logo-preview" hidden>
+                <img id="sellerLogoPreview" alt="Prévia da logo da loja">
+                <button class="secondary" type="button" onclick="clearSellerStoreLogo()">Remover logo</button>
+              </div>
+              <label for="authStoreColor">Cor secundária da loja</label>
+              <input id="authStoreColor" class="account-color-picker" type="color" value="#d8ff45">
+              <small class="account-field-hint">Usada nos destaques da interface enquanto sua conta de vendedor estiver ativa.</small>
             </div>
 
             <div class="account-field-row">
@@ -167,6 +179,10 @@
           <h3 id="accountProfileName"></h3>
           <p id="accountProfileEmail" class="muted"></p>
           <p id="accountStoreRowProfile" class="account-store-profile" hidden>Loja: <strong id="accountProfileStore"></strong></p>
+          <div id="accountStoreBrandPreview" class="account-store-brand-preview" hidden>
+            <img id="accountProfileStoreLogo" class="account-profile-store-logo" alt="">
+            <span>Cor secundária <i id="accountStoreColorSwatch" aria-hidden="true"></i> <b id="accountStoreColorLabel"></b></span>
+          </div>
           <p id="accountProfileDescription" class="muted"></p>
           <button class="secondary account-logout" type="button" onclick="logoutAccount()">Sair da conta</button>
         </div>
@@ -392,6 +408,6 @@
 <div id="toast" class="toast"></div>
 
 <script src="../imagens.js"></script>
-<script src="../script.js?v=brand-organized-1"></script>
+<script src="../script.js?v=seller-branding-2"></script>
 </body>
 </html>
