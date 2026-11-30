@@ -121,7 +121,8 @@ let headquartersMarker = null;
 let deliveryCoordinates = null;
 let trackingMap = null;
 let activeTrackingOrderId = null;
-let worldSearchLastRequestAt = 0;
+let worldSearchController = null;
+let worldSearchDebounceTimer = null;
 
 const $ = id => document.getElementById(id);
 
@@ -188,6 +189,7 @@ function showPage(id) {
   if(id === "cart") {
     renderCart();
     renderSavedAddresses();
+    initializeAddressSearch();
     initializeDeliveryMap();
     if(addresses.length) useSavedAddress($("savedAddressSelect").value);
     else newAddress();
@@ -714,34 +716,52 @@ function syncAddressCoordinates() {
 }
 
 function initializeAddressSearch() {
-  return;
+  if($("worldAddressSearch")) return;
+  const addressFields = document.querySelector(".address-fields");
+  if(!addressFields) return;
 
   const searchPanel = document.createElement("section");
   searchPanel.className = "world-address-search";
   searchPanel.innerHTML = `
-    <label for="worldAddressSearch">Encontrar endereço no mundo</label>
+    <label for="worldAddressSearch">Buscar cidade, país, CEP ou endereço</label>
     <div class="world-address-controls">
       <input id="worldAddressSearch" class="field" type="search" maxlength="180"
-        placeholder="Rua, número, cidade ou CEP">
-      <button id="worldAddressSearchButton" class="secondary" type="button">Buscar endereço</button>
+        autocomplete="off" placeholder="Ex.: São Paulo, Brasil ou 01001-000">
+      <button id="worldAddressSearchButton" class="secondary" type="button">Buscar sugestões</button>
     </div>
-    <p class="privacy-note">Ao buscar, o texto digitado é enviado ao <a href="https://photon.komoot.io/" target="_blank" rel="noopener">Photon</a>, que consulta dados públicos do <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a>. Nem todos os endereços particulares estão mapeados.</p>
+    <p class="privacy-note">As sugestões vêm do <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a>; o texto da busca é enviado ao serviço Photon. Confira os dados antes de salvar.</p>
     <div id="worldAddressResults" class="world-address-results" aria-live="polite"></div>
   `;
-  map.insertAdjacentElement("beforebegin", searchPanel);
+  addressFields.insertAdjacentElement("beforebegin", searchPanel);
 
-  const savedAddressNote = [...map.parentElement.querySelectorAll(".privacy-note")]
-    .find(note => !searchPanel.contains(note));
-  if(savedAddressNote) {
-    savedAddressNote.textContent =
-      "Os endereços salvos ficam neste navegador. A busca externa só é feita quando você a solicita.";
-  }
+  const input = $("worldAddressSearch");
+  const button = $("worldAddressSearchButton");
+  const results = $("worldAddressResults");
+  input.addEventListener("input", () => {
+    clearTimeout(worldSearchDebounceTimer);
+    if(worldSearchController) {
+      worldSearchController.abort();
+      worldSearchController = null;
+      button.disabled = false;
+    }
 
-  $("worldAddressSearchButton").addEventListener("click", searchWorldwideAddress);
-  $("worldAddressSearch").addEventListener("keydown", event => {
+    const query = input.value.trim();
+    if(query.length < 3) {
+      results.textContent = query
+        ? "Digite pelo menos 3 caracteres para ver sugestões."
+        : "";
+      return;
+    }
+
+    worldSearchDebounceTimer = setTimeout(searchWorldwideAddress, 450);
+  });
+  button.addEventListener("click", searchWorldwideAddress);
+  input.addEventListener("keydown", event => {
     if(event.key === "Enter") {
       event.preventDefault();
-      searchWorldwideAddress();
+      const firstSuggestion = results.querySelector(".world-address-suggestion");
+      if(firstSuggestion) firstSuggestion.click();
+      else searchWorldwideAddress();
     }
   });
 }
@@ -771,15 +791,11 @@ async function searchWorldwideAddress() {
     input.focus();
     return;
   }
-  if(Date.now() - worldSearchLastRequestAt < 1000) {
-    results.textContent = "Aguarde um instante antes de fazer outra busca.";
-    return;
-  }
-
-  worldSearchLastRequestAt = Date.now();
-  button.disabled = true;
-  results.textContent = "Buscando endereços...";
+  if(worldSearchController) worldSearchController.abort();
   const controller = new AbortController();
+  worldSearchController = controller;
+  button.disabled = true;
+  results.textContent = "Buscando sugestões...";
   const timeout = setTimeout(() => controller.abort(), 12000);
 
   try {
@@ -794,6 +810,7 @@ async function searchWorldwideAddress() {
     if(!response.ok) throw new Error(`Busca de endereços falhou (${response.status}).`);
 
     const data = await response.json();
+    if(worldSearchController !== controller) return;
     const features = Array.isArray(data.features) ? data.features : [];
     if(!features.length) {
       results.textContent = "Nenhum resultado encontrado. Tente incluir cidade e país.";
@@ -812,48 +829,44 @@ async function searchWorldwideAddress() {
     });
     results.replaceChildren(list);
   } catch(error) {
+    if(controller.signal.aborted && worldSearchController !== controller) return;
     console.error("Não foi possível pesquisar o endereço.", error);
     results.textContent = error.name === "AbortError"
       ? "A busca demorou demais. Tente novamente ou preencha o endereço manualmente."
       : "Busca indisponível. Tente novamente ou preencha o endereço manualmente.";
   } finally {
     clearTimeout(timeout);
-    button.disabled = false;
+    if(worldSearchController === controller) {
+      worldSearchController = null;
+      button.disabled = false;
+    }
   }
 }
 
 function selectWorldwideAddress(feature) {
   const properties = feature.properties || {};
-  const coordinates = feature.geometry && feature.geometry.coordinates;
-  if(!Array.isArray(coordinates) || coordinates.length < 2) {
-    $("worldAddressResults").textContent =
-      "Este resultado não tem coordenadas. Escolha outro local.";
-    return;
-  }
-
-  const longitude = Number(coordinates[0]);
-  const latitude = Number(coordinates[1]);
-  if(!validCoordinates(latitude, longitude)) {
-    $("worldAddressResults").textContent =
-      "Este resultado tem coordenadas inválidas. Escolha outro local.";
-    return;
-  }
-
-  $("addressStreet").value = properties.street || properties.name || "";
-  $("addressNumber").value = properties.housenumber || "";
-  $("addressDistrict").value = properties.district || properties.suburb ||
-    properties.neighbourhood || properties.county || "";
-  $("addressCity").value = properties.city || properties.town ||
-    properties.village || properties.locality || "";
-  $("addressRegion").value = properties.state || properties.region || "";
-  $("addressPostalCode").value = properties.postcode || "";
-  $("addressCountry").value = properties.country || "";
+  const fields = {
+    addressStreet:properties.street,
+    addressNumber:properties.housenumber,
+    addressDistrict:properties.district || properties.suburb ||
+      properties.neighbourhood || properties.city_district || properties.county,
+    addressCity:properties.city || properties.town || properties.village ||
+      properties.locality || properties.municipality,
+    addressRegion:properties.state || properties.region,
+    addressPostalCode:properties.postcode,
+    addressCountry:properties.country
+  };
+  Object.entries(fields).forEach(([id, value]) => {
+    if(typeof value === "string" && value.trim()) {
+      $(id).value = value.trim();
+    }
+  });
 
   const savedAddressSelect = $("savedAddressSelect");
   if(savedAddressSelect) savedAddressSelect.value = "";
-  setDeliveryCoordinates(latitude, longitude, true);
+  $("worldAddressSearch").value = worldwideAddressLabel(properties);
   $("worldAddressResults").textContent =
-    "Local selecionado. Confira e complete os dados, incluindo o nome de quem recebe.";
+    "Sugestão selecionada. Confira os dados e complete os campos que faltam.";
   $("addressRecipient").focus();
 }
 
