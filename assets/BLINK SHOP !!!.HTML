@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>BlinkShop | Marketplace</title>
-  <link rel="stylesheet" href="../style.css?v=product-card-white-1">
+  <link rel="stylesheet" href="../style.css?v=product-details-1">
 </head>
 <body>
 
@@ -358,6 +358,12 @@
       <input id="productEmoji" class="field" placeholder="Emoji do produto (ex.: 🎮)">
       <input id="productCategory" class="field" placeholder="Categoria">
       <textarea id="productDescription" class="field" placeholder="Descrição do produto"></textarea>
+      <input id="productBrand" class="field" placeholder="Marca (ex.: Nike)">
+      <input id="productModel" class="field" placeholder="Modelo ou referência">
+      <input id="productColor" class="field" placeholder="Cor">
+      <input id="productMaterial" class="field" placeholder="Material">
+      <input id="productCondition" class="field" placeholder="Condição (ex.: novo)">
+      <input id="productWarranty" class="field" placeholder="Garantia">
       <button class="primary" onclick="saveProduct()">Salvar produto</button>
       <button class="secondary" onclick="resetProductForm()">Limpar</button>
       <input type="hidden" id="editingId">
@@ -383,6 +389,6 @@
 <div id="toast" class="toast"></div>
 
 <script src="../imagens.js"></script>
-<script src="../script.js?v=place-suggestions-2"></script>
+<script src="../script.js?v=product-details-1"></script>
 </body>
 </html>
