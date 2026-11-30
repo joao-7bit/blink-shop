@@ -528,6 +528,48 @@ function renderFavorites() {
 
 /* DETALHES: foto e seletor de tamanho */
 
+function inferProductBrand(product) {
+  const name = product.name.toLowerCase();
+  if(name.includes("redmagic")) return "RedMagic";
+  if(name.includes("oakley")) return "Oakley";
+  if(name.includes("knup")) return "Knup";
+  if(name.includes("nike")) return "Nike";
+  if(name.includes("intel")) return "Intel";
+  if(name.includes("geforce")) return "NVIDIA";
+  if(name.includes("iphone")) return "Apple";
+  return "";
+}
+
+function inferProductColor(product) {
+  if(product.color) return product.color;
+
+  const colors = [
+    ["preto", "Preto"], ["preta", "Preto"],
+    ["branco", "Branco"], ["branca", "Branco"],
+    ["azul", "Azul"], ["vermelho", "Vermelho"], ["vermelha", "Vermelho"],
+    ["amarelo", "Amarelo"], ["amarela", "Amarelo"],
+    ["dourado", "Dourado"], ["dourada", "Dourado"],
+    ["cinza", "Cinza"], ["prateado", "Prateado"], ["prateada", "Prateado"]
+  ];
+  const name = product.name.toLowerCase();
+  const found = [...new Set(colors
+    .filter(([keyword]) => name.includes(keyword))
+    .map(([,label]) => label))];
+  return found.join(" e ");
+}
+
+function productSpecifications(product) {
+  return [
+    ["Marca", product.brand || inferProductBrand(product) || "Não informada"],
+    ["Modelo / referência", product.model || product.name],
+    ["Categoria", product.cat || "Não informada"],
+    ["Cor", inferProductColor(product) || "Não informada"],
+    ["Material", product.material],
+    ["Condição", product.condition],
+    ["Garantia", product.warranty]
+  ].filter(([,value]) => typeof value === "string" && value.trim());
+}
+
 function openDetail(id) {
   currentProduct = products.find(p => p.id === id);
   if(!currentProduct) return;
@@ -544,6 +586,14 @@ function openDetail(id) {
         <p class="product-rating">★ ${averageRating(id).toFixed(1)}</p>
         <div class="product-price">${money(p.price)}</div>
         <p class="muted">${safe(p.description || "Produto BlinkShop.")}</p>
+        <dl class="detail-specs" aria-label="Especificações do produto">
+          ${productSpecifications(p).map(([label,value]) => `
+            <div class="detail-spec">
+              <dt>${safe(label)}</dt>
+              <dd>${safe(value)}</dd>
+            </div>
+          `).join("")}
+        </dl>
         <div id="sizeBox"></div>
         <button class="primary" onclick="addSelected(${id})">
           Adicionar ao carrinho →
@@ -1299,6 +1349,12 @@ function saveProduct() {
   const emoji = $("productEmoji").value.trim() || "🛍️";
   const cat = $("productCategory").value.trim() || "Outros";
   const description = $("productDescription").value.trim();
+  const brand = $("productBrand").value.trim();
+  const model = $("productModel").value.trim();
+  const color = $("productColor").value.trim();
+  const material = $("productMaterial").value.trim();
+  const condition = $("productCondition").value.trim();
+  const warranty = $("productWarranty").value.trim();
 
   if(!name || !Number.isFinite(price) || price <= 0) {
     toast("Preencha nome e preço corretamente.");
@@ -1309,12 +1365,14 @@ function saveProduct() {
     const product = products.find(p => p.id === editingId);
 
     if(product) {
-      Object.assign(product,{name,price,emoji,cat,description});
+      Object.assign(product,{
+        name,price,emoji,cat,description,brand,model,color,material,condition,warranty
+      });
     }
   } else {
     products.push({
       id:Date.now(),
-      name,price,emoji,cat,description,rating:5
+      name,price,emoji,cat,description,brand,model,color,material,condition,warranty,rating:5
     });
 
     addNotification("Novo produto",`${name} foi adicionado ao catálogo.`);
@@ -1339,6 +1397,12 @@ function editProduct(id) {
   $("productEmoji").value = p.emoji;
   $("productCategory").value = p.cat;
   $("productDescription").value = p.description || "";
+  $("productBrand").value = p.brand || "";
+  $("productModel").value = p.model || "";
+  $("productColor").value = p.color || "";
+  $("productMaterial").value = p.material || "";
+  $("productCondition").value = p.condition || "";
+  $("productWarranty").value = p.warranty || "";
   $("formTitle").textContent = "Editar produto";
 
   window.scrollTo({top:0,behavior:"smooth"});
@@ -1347,7 +1411,10 @@ function editProduct(id) {
 function resetProductForm() {
   editingId = null;
 
-  ["productName","productPrice","productEmoji","productCategory","productDescription"]
+  [
+    "productName","productPrice","productEmoji","productCategory","productDescription",
+    "productBrand","productModel","productColor","productMaterial","productCondition","productWarranty"
+  ]
     .forEach(id => $(id).value = "");
 
   $("formTitle").textContent = "Adicionar produto";
@@ -1379,6 +1446,7 @@ function renderAdmin() {
         <small class="muted">${money(p.price)}</small>
       </span>
       <span>
+        <button class="small-btn" onclick="openDetail(${p.id})">Ver</button>
         <button class="small-btn" onclick="editProduct(${p.id})">Editar</button>
         <button class="small-btn danger" onclick="deleteProduct(${p.id})">Excluir</button>
       </span>

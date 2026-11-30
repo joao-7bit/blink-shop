@@ -1319,6 +1319,30 @@ footer .logo span { color: var(--neo); }
 .product-card[data-product-id="140"] .product-rating { color: #765000; }
 .product-card[data-product-id="140"] .product-price { color: #d92746; }
 
+.detail-specs {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(125px, 1fr));
+  gap: 9px;
+  margin: 16px 0;
+}
+.detail-spec {
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: #ffffff08;
+}
+.detail-spec dt {
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 600;
+}
+.detail-spec dd {
+  margin-top: 5px;
+  font-size: 13px;
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+
 .logo {
   display: inline-flex;
   align-items: center;
