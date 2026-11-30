@@ -870,7 +870,7 @@ function renderSavedAddresses(selectedId = null) {
     count.textContent = `${addresses.length} endereço${addresses.length === 1 ? "" : "s"} salvo${addresses.length === 1 ? "" : "s"} — sem limite fixo`;
   }
 
-  select.innerHTML = '<option value="">Novo endereço</option>' +
+  select.innerHTML = '<option value="">Preencher um novo endereço</option>' +
     addresses.map(address => `
       <option value="${safe(address.id)}">
         ${safe(address.label || address.recipient)} — ${safe(address.city)}, ${safe(address.country)}
