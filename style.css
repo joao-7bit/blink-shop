@@ -276,7 +276,31 @@ select:focus, .field:focus, .header-search:focus-within {
 .address-panel { margin-bottom: 24px; }
 .address-panel .section-heading { align-items: end; }
 .address-panel .section-heading h3 { margin: 8px 0 0; }
-.address-panel .section-heading select { max-width: 320px; }
+.saved-address-control { width: min(320px, 100%); }
+.saved-address-control label, .postal-code-field > label {
+  display: block;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+}
+.saved-address-control .field { margin: 5px 0; }
+.saved-address-control small, .postal-code-status {
+  display: block;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.45;
+}
+.postal-code-field { min-width: 0; }
+.postal-code-controls {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px;
+  margin-top: 5px;
+}
+.postal-code-controls .field { margin: 0; min-width: 0; }
+.postal-code-controls button { white-space: nowrap; }
+.postal-code-status { margin-top: 5px; }
+.postal-code-status:empty { display: none; }
 .world-address-search {
   margin: 14px 0;
   padding: 14px;
@@ -457,7 +481,7 @@ footer { text-align: center; border-top: 1px solid var(--border); padding: 35px 
   .world-address-controls { grid-template-columns: 1fr; }
   .address-fields, .coordinate-fields, .tracking-steps { grid-template-columns: 1fr; }
   .address-panel .section-heading { align-items: stretch; flex-direction: column; }
-  .address-panel .section-heading select { max-width: none; }
+  .saved-address-control { width: 100%; }
   .order-actions { align-items: flex-end; flex-direction: column; }
 }
 

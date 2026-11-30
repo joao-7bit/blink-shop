@@ -900,6 +900,7 @@ function useSavedAddress(id) {
   $("addressRegion").value = address.region || "";
   $("addressPostalCode").value = address.postalCode || "";
   $("addressCountry").value = address.country || "";
+  $("postalCodeStatus").textContent = "";
 }
 
 function newAddress() {
@@ -914,7 +915,7 @@ function newAddress() {
     const field = $(id);
     field.value = "";
   });
-
+  $("postalCodeStatus").textContent = "";
 }
 
 function readAddressForm() {
@@ -967,6 +968,70 @@ function saveAddress() {
   const saved = storeAddress(address, $("savedAddressSelect").value);
   renderSavedAddresses(saved.id);
   toast("Endereço salvo neste navegador.");
+}
+
+async function lookupBrazilianPostalCode() {
+  const postalCodeInput = $("addressPostalCode");
+  const button = $("lookupPostalCode");
+  const status = $("postalCodeStatus");
+  const postalCode = postalCodeInput.value.replace(/\D/g, "");
+  const country = $("addressCountry").value.trim().toLocaleLowerCase("pt-BR");
+
+  if(country && country !== "brasil" && country !== "brazil") {
+    status.textContent =
+      "A busca por CEP está disponível para endereços no Brasil. Para outros países, preencha os campos manualmente.";
+    return;
+  }
+  if(postalCode.length !== 8) {
+    status.textContent = "Digite um CEP brasileiro válido com 8 números.";
+    postalCodeInput.focus();
+    return;
+  }
+
+  button.disabled = true;
+  status.textContent = "Buscando endereço...";
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 10000);
+
+  try {
+    const response = await fetch(
+      `https://viacep.com.br/ws/${postalCode}/json/`,
+      {signal:controller.signal, headers:{Accept:"application/json"}}
+    );
+    if(!response.ok) {
+      throw new Error(`Consulta de CEP falhou (${response.status}).`);
+    }
+
+    const data = await response.json();
+    if(data.erro) {
+      status.textContent = "CEP não encontrado. Confira o número ou preencha o endereço manualmente.";
+      return;
+    }
+
+    const fields = {
+      addressStreet:data.logradouro,
+      addressDistrict:data.bairro,
+      addressCity:data.localidade,
+      addressRegion:data.uf,
+      addressCountry:"Brasil"
+    };
+    Object.entries(fields).forEach(([id, value]) => {
+      if(typeof value === "string" && value.trim()) {
+        $(id).value = value.trim();
+      }
+    });
+    postalCodeInput.value = data.cep || `${postalCode.slice(0,5)}-${postalCode.slice(5)}`;
+    status.textContent =
+      "Endereço encontrado. Confira os dados e complete o nome, número e complemento.";
+  } catch(error) {
+    console.error("Não foi possível consultar o CEP.", error);
+    status.textContent = error.name === "AbortError"
+      ? "A busca demorou demais. Tente novamente ou preencha o endereço manualmente."
+      : "Consulta indisponível. Tente novamente ou preencha o endereço manualmente.";
+  } finally {
+    clearTimeout(timeout);
+    button.disabled = false;
+  }
 }
 
 function changeQty(id, size, amount) {
