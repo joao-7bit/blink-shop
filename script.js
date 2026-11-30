@@ -802,7 +802,6 @@ async function searchWorldwideAddress() {
     const url = new URL("https://photon.komoot.io/api/");
     url.searchParams.set("q", query);
     url.searchParams.set("limit", "6");
-    url.searchParams.set("lang", "pt");
     const response = await fetch(url.toString(), {
       signal:controller.signal,
       headers:{Accept:"application/json"}
