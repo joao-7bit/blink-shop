@@ -212,9 +212,13 @@
           <h3>Endereço de entrega</h3>
           <p id="savedAddressCount" class="muted" aria-live="polite">0 endereços salvos</p>
         </div>
-        <select id="savedAddressSelect" class="field" onchange="useSavedAddress(this.value)">
-          <option value="">Novo endereço</option>
-        </select>
+        <div class="saved-address-control">
+          <label for="savedAddressSelect">Usar um endereço salvo</label>
+          <select id="savedAddressSelect" class="field" onchange="useSavedAddress(this.value)">
+            <option value="">Preencher um novo endereço</option>
+          </select>
+          <small>Escolha um endereço salvo para preencher os campos automaticamente.</small>
+        </div>
       </div>
       <div class="address-fields">
         <label for="addressRecipient">Nome de quem recebe
@@ -241,9 +245,14 @@
         <label for="addressRegion">Estado / região
           <input id="addressRegion" class="field" autocomplete="address-level1" placeholder="Estado ou região" required>
         </label>
-        <label for="addressPostalCode">CEP / código postal
-          <input id="addressPostalCode" class="field" autocomplete="postal-code" placeholder="CEP" required>
-        </label>
+        <div class="postal-code-field">
+          <label for="addressPostalCode">CEP / código postal</label>
+          <div class="postal-code-controls">
+            <input id="addressPostalCode" class="field" autocomplete="postal-code" placeholder="CEP" required>
+            <button id="lookupPostalCode" class="secondary" type="button" onclick="lookupBrazilianPostalCode()">Buscar CEP</button>
+          </div>
+          <small id="postalCodeStatus" class="postal-code-status" aria-live="polite"></small>
+        </div>
         <label for="addressCountry">País
           <input id="addressCountry" class="field" autocomplete="country-name" placeholder="País" required>
         </label>
@@ -252,7 +261,7 @@
         <button class="primary" type="button" onclick="saveAddress()">Salvar endereço</button>
         <button class="secondary" type="button" onclick="newAddress()">Novo endereço</button>
       </div>
-      <p class="privacy-note">Seu endereço fica salvo somente neste navegador. Não é necessário selecionar um local no mapa.</p>
+      <p class="privacy-note">No Brasil, busque pelo CEP para preencher rua, bairro, cidade e estado. A consulta envia o CEP ao ViaCEP; seus endereços salvos ficam somente neste navegador.</p>
     </div>
 
     <div class="checkout-layout">
