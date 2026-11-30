@@ -32,7 +32,9 @@ O HTML principal carrega `style.css`, `imagens.js` e `script.js`. Os arquivos so
 
 - Busca, categorias, ordenação e favoritos.
 - Detalhes de produto, avaliações e especificações editáveis no painel.
-- Cadastro local de cliente ou vendedor e edição demonstrativa do catálogo.
+- Tela inicial de login ou cadastro local de cliente ou vendedor.
+- Perfil de vendedor com nome da loja, logo opcional do computador e cor secundária personalizável.
+- Acesso ao painel de administração reservado ao vendedor conectado.
 - Carrinho, endereços salvos, consulta de CEP, sugestões de endereço e pedidos.
 - Rastreamento simulado, notificações e chat automático.
 - Layout responsivo para computadores e celulares.
@@ -53,4 +55,4 @@ O HTML principal carrega `style.css`, `imagens.js` e `script.js`. Os arquivos so
 
 ## Limitações da demonstração
 
-Este projeto é somente front-end e não possui servidor. Contas, endereços, produtos e pedidos são locais a cada navegador; não há autenticação real, publicação compartilhada entre vendedores nem processamento de pagamentos. A busca de endereço e de CEP consulta serviços externos quando utilizada.
+Este projeto é somente front-end e não possui servidor. Contas, logotipos, cores, endereços, produtos e pedidos são locais a cada navegador; não há autenticação real, publicação compartilhada entre vendedores nem processamento de pagamentos. A busca de endereço e de CEP consulta serviços externos quando utilizada.

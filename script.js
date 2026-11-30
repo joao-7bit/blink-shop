@@ -1,4 +1,6 @@
 /* DADOS BASE DO CATÁLOGO */
+const DEFAULT_STORE_COLOR = "#d8ff45";
+const DEFAULT_STORE_LOGO = new URL("assets/blink-shop-logo.png", document.currentScript.src).href;
 const SIZES = ["P","M","G"];
 const SHOE_SIZES = ["38","39","40","41","42","43"];
 
@@ -92,6 +94,8 @@ let currentAccount = savedAccount &&
     ? savedAccount
     : null;
 let authMode = "login";
+let pendingStoreLogoData = "";
+let storeLogoReadToken = 0;
 
 /* Quem já tinha produtos salvos recebe os novos sem perder nada */
 initialProducts.forEach(item => {
@@ -177,6 +181,12 @@ function toast(message) {
 
 /* NAVEGAÇÃO ENTRE AS TELAS */
 function showPage(id) {
+  if(!currentAccount && id !== "account") id = "account";
+  if(id === "admin" && currentAccount && currentAccount.role !== "vendedor") {
+    id = "home";
+    toast("O painel da loja está disponível para contas de vendedor.");
+  }
+
   document.querySelectorAll(".page").forEach(page => {
     page.classList.remove("active");
   });
@@ -215,6 +225,7 @@ function showPage(id) {
 function setAuthMode(mode) {
   authMode = mode === "register" ? "register" : "login";
   const registering = authMode === "register";
+  if(!registering) clearSellerStoreLogo();
   $("authLoginTab").classList.toggle("active", !registering);
   $("authRegisterTab").classList.toggle("active", registering);
   $("authLoginTab").setAttribute("aria-selected", String(!registering));
@@ -240,10 +251,138 @@ function updateSellerField() {
   $("authStoreName").required = isSeller;
 }
 
+function normalizeStoreColor(color) {
+  return typeof color === "string" && /^#[0-9a-f]{6}$/i.test(color)
+    ? color
+    : DEFAULT_STORE_COLOR;
+}
+
+function normalizeStoreLogo(logo) {
+  return typeof logo === "string" &&
+    logo.length <= 1000000 &&
+    /^data:image\/png;base64,[a-z0-9+/]+={0,2}$/i.test(logo)
+      ? logo
+      : "";
+}
+
+function accentColors(color) {
+  const rgb = color.slice(1).match(/.{2}/g).map(value => parseInt(value, 16));
+  const linear = rgb.map(value => value / 255).map(value =>
+    value <= 0.04045 ? value / 12.92 : Math.pow((value + 0.055) / 1.055, 2.4)
+  );
+  const luminance = 0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2];
+  return {
+    rgb:rgb.join(","),
+    foreground:luminance > 0.179 ? "#111111" : "#ffffff",
+    contrast:(luminance + 0.05) / 0.053 >= 3 ? color : "#f4f5ef"
+  };
+}
+
+function applyStoreBranding() {
+  const seller = currentAccount?.role === "vendedor";
+  const color = seller ? normalizeStoreColor(currentAccount.storeColor) : DEFAULT_STORE_COLOR;
+  const logo = seller ? normalizeStoreLogo(currentAccount.storeLogo) : "";
+  const storeName = seller ? currentAccount.storeName || "" : "";
+  const colors = accentColors(color);
+
+  document.documentElement.style.setProperty("--neo", color);
+  document.documentElement.style.setProperty("--neo-rgb", colors.rgb);
+  document.documentElement.style.setProperty("--neo-foreground", colors.foreground);
+  document.documentElement.style.setProperty("--neo-contrast", colors.contrast);
+  $("brandLogo").src = logo || DEFAULT_STORE_LOGO;
+  $("brandLogo").alt = logo && storeName ? `Logo da loja ${storeName}` : "Logo Blink Shop";
+  $("brandLink").setAttribute(
+    "aria-label",
+    storeName ? `${storeName} - início` : "Blink Shop - início"
+  );
+}
+
+async function prepareStoreLogo(file) {
+  const allowedTypes = ["image/png","image/jpeg","image/webp"];
+  if(!allowedTypes.includes(file.type)) {
+    throw new Error("Escolha uma imagem PNG, JPG ou WebP.");
+  }
+  if(file.size > 3 * 1024 * 1024) {
+    throw new Error("A logo deve ter no máximo 3 MB.");
+  }
+
+  const source = await new Promise((resolve,reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      if(typeof reader.result !== "string") {
+        reject(new Error("Não foi possível ler a imagem selecionada."));
+        return;
+      }
+      resolve(reader.result);
+    };
+    reader.onerror = () => reject(new Error("Falha ao ler a imagem selecionada."));
+    reader.readAsDataURL(file);
+  });
+  const image = new Image();
+  await new Promise((resolve,reject) => {
+    image.onload = resolve;
+    image.onerror = () => reject(new Error("O arquivo selecionado não é uma imagem válida."));
+    image.src = source;
+  });
+
+  const scale = Math.min(1, 256 / Math.max(image.naturalWidth, image.naturalHeight));
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.max(1, Math.round(image.naturalWidth * scale));
+  canvas.height = Math.max(1, Math.round(image.naturalHeight * scale));
+  const context = canvas.getContext("2d");
+  if(!context) throw new Error("Não foi possível preparar a prévia da logo.");
+  context.drawImage(image, 0, 0, canvas.width, canvas.height);
+  return canvas.toDataURL("image/png");
+}
+
+async function handleSellerLogoChange() {
+  const file = $("authStoreLogo").files?.[0];
+  const token = ++storeLogoReadToken;
+  const message = $("sellerLogoMessage");
+  pendingStoreLogoData = "";
+  $("sellerLogoPreviewRow").hidden = true;
+  message.classList.remove("error");
+
+  if(!file) {
+    message.textContent = "Escolha uma imagem do computador ou celular. PNG, JPG ou WebP de até 3 MB; ela será salva somente neste navegador.";
+    return;
+  }
+
+  message.textContent = "Preparando a imagem...";
+  try {
+    const logo = await prepareStoreLogo(file);
+    if(token !== storeLogoReadToken) return;
+    pendingStoreLogoData = logo;
+    $("sellerLogoPreview").src = logo;
+    $("sellerLogoPreviewRow").hidden = false;
+    message.textContent = "Prévia pronta. A logo será salva somente neste navegador.";
+  } catch(error) {
+    if(token !== storeLogoReadToken) return;
+    $("authStoreLogo").value = "";
+    message.textContent = error instanceof Error
+      ? error.message
+      : "Não foi possível preparar a logo.";
+    message.classList.add("error");
+  }
+}
+
+function clearSellerStoreLogo() {
+  storeLogoReadToken++;
+  pendingStoreLogoData = "";
+  $("authStoreLogo").value = "";
+  $("sellerLogoPreviewRow").hidden = true;
+  $("sellerLogoPreview").removeAttribute("src");
+  $("sellerLogoMessage").textContent =
+    "Escolha uma imagem do computador ou celular. PNG, JPG ou WebP de até 3 MB; ela será salva somente neste navegador.";
+  $("sellerLogoMessage").classList.remove("error");
+}
+
 function renderAccount() {
   const signedIn = currentAccount !== null;
+  applyStoreBranding();
   $("accountAuthView").hidden = signedIn;
   $("accountProfile").hidden = !signedIn;
+  $("sellerNavButton").hidden = !signedIn || currentAccount.role !== "vendedor";
   $("accountButtonLabel").textContent = signedIn
     ? currentAccount.name.trim().split(/\s+/)[0]
     : "Entrar";
@@ -263,6 +402,16 @@ function renderAccount() {
   $("accountProfileEmail").textContent = currentAccount.email;
   $("accountStoreRowProfile").hidden = !isSeller;
   $("accountProfileStore").textContent = currentAccount.storeName || "";
+  const storeLogo = normalizeStoreLogo(currentAccount.storeLogo);
+  $("accountStoreBrandPreview").hidden = !isSeller;
+  $("accountProfileStoreLogo").hidden = !storeLogo;
+  if(storeLogo) {
+    $("accountProfileStoreLogo").src = storeLogo;
+    $("accountProfileStoreLogo").alt = `Logo da loja ${currentAccount.storeName || ""}`.trim();
+  }
+  const storeColor = normalizeStoreColor(currentAccount.storeColor);
+  $("accountStoreColorSwatch").style.backgroundColor = storeColor;
+  $("accountStoreColorLabel").textContent = storeColor;
   $("accountProfileDescription").textContent = isSeller
     ? "Perfil de vendedor demonstrativo. Esta loja não possui servidor nem ferramentas reais de publicação."
     : "Sua conta de cliente fica salva somente neste navegador.";
@@ -306,7 +455,9 @@ function accountProfile(user) {
     name: user.name,
     email: user.email,
     role: user.role,
-    storeName: user.storeName || ""
+    storeName: user.storeName || "",
+    storeLogo: normalizeStoreLogo(user.storeLogo),
+    storeColor: normalizeStoreColor(user.storeColor)
   };
 }
 
@@ -332,6 +483,7 @@ async function submitAccount(event) {
       const name = $("authName").value.trim();
       const role = document.querySelector('input[name="accountRole"]:checked')?.value;
       const storeName = $("authStoreName").value.trim();
+      const storeLogoFile = $("authStoreLogo").files?.[0];
 
       if(accountUsers.some(user =>
         user && typeof user.email === "string" && user.email.toLowerCase() === email
@@ -344,6 +496,9 @@ async function submitAccount(event) {
       if(role === "vendedor" && storeName.length < 2) {
         throw new Error("Informe o nome da sua loja.");
       }
+      if(role === "vendedor" && storeLogoFile && !pendingStoreLogoData) {
+        throw new Error("Aguarde a preparação da logo ou escolha outra imagem.");
+      }
       if($("authConfirmPassword").value !== password) {
         throw new Error("As senhas não conferem.");
       }
@@ -354,15 +509,22 @@ async function submitAccount(event) {
         email,
         role,
         storeName: role === "vendedor" ? storeName : "",
+        storeLogo: role === "vendedor" ? pendingStoreLogoData : "",
+        storeColor: role === "vendedor"
+          ? normalizeStoreColor($("authStoreColor").value)
+          : DEFAULT_STORE_COLOR,
         salt,
         passwordHash: await hashAccountPassword(password, salt),
         createdAt: new Date().toISOString()
       };
-      accountUsers.push(user);
-      localStorage.setItem("blink_accounts", JSON.stringify(accountUsers));
+      const updatedUsers = [...accountUsers,user];
+      localStorage.setItem("blink_accounts", JSON.stringify(updatedUsers));
+      accountUsers = updatedUsers;
       currentAccount = accountProfile(user);
       localStorage.setItem("blink_accountSession", JSON.stringify(currentAccount));
+      clearSellerStoreLogo();
       renderAccount();
+      showPage("home");
       toast("Conta demonstrativa criada.");
       return;
     }
@@ -382,6 +544,7 @@ async function submitAccount(event) {
     currentAccount = accountProfile(user);
     localStorage.setItem("blink_accountSession", JSON.stringify(currentAccount));
     renderAccount();
+    showPage("home");
     toast("Você entrou na sua conta.");
   } catch(error) {
     message.textContent = error instanceof Error
@@ -396,7 +559,9 @@ async function submitAccount(event) {
 function logoutAccount() {
   localStorage.removeItem("blink_accountSession");
   currentAccount = null;
+  authMode = "login";
   renderAccount();
+  showPage("account");
   toast("Você saiu da conta.");
 }
 
@@ -1641,6 +1806,7 @@ function getSupportReply(message) {
 /* INICIALIZAÇÃO: EVENTOS E PRIMEIRA RENDERIZAÇÃO */
 
 $("search").addEventListener("input",renderProducts);
+$("authStoreLogo").addEventListener("change",handleSellerLogoChange);
 
 $("chatInput").addEventListener("keydown",event => {
   if(event.key === "Enter") sendMessage();
@@ -1652,3 +1818,4 @@ renderProducts();
 updateCount();
 updateNotificationCount();
 renderAccount();
+showPage(currentAccount ? "home" : "account");
