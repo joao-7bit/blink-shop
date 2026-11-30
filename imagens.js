@@ -1,3 +1,4 @@
+/* Relaciona a chave de cada produto ao arquivo da sua imagem. */
 const IMG = {
   nike: "../assets/produtos 1/nike.jpg",
   brasil: "../assets/produtos 1/brasil.jpg",

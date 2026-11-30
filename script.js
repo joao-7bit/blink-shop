@@ -1,3 +1,4 @@
+/* DADOS BASE DO CATÁLOGO */
 const SIZES = ["P","M","G"];
 const SHOE_SIZES = ["38","39","40","41","42","43"];
 
@@ -56,6 +57,7 @@ const initialProducts = [
 
 
 
+/* ESTADO DO APP E ARMAZENAMENTO LOCAL */
 function load(key, fallback) {
   try {
     const value = JSON.parse(localStorage.getItem("blink_" + key));
@@ -124,6 +126,7 @@ let activeTrackingOrderId = null;
 let worldSearchController = null;
 let worldSearchDebounceTimer = null;
 
+/* UTILITÁRIOS COMPARTILHADOS */
 const $ = id => document.getElementById(id);
 
 const money = value => Number(value).toLocaleString("pt-BR", {
@@ -172,6 +175,7 @@ function toast(message) {
   }, 2600);
 }
 
+/* NAVEGAÇÃO ENTRE AS TELAS */
 function showPage(id) {
   document.querySelectorAll(".page").forEach(page => {
     page.classList.remove("active");
@@ -207,6 +211,7 @@ function showPage(id) {
   window.scrollTo({top:0,behavior:"smooth"});
 }
 
+/* CADASTRO E PERFIL LOCAL DE CLIENTE OU VENDEDOR */
 function setAuthMode(mode) {
   authMode = mode === "register" ? "register" : "login";
   const registering = authMode === "register";
@@ -395,6 +400,7 @@ function logoutAccount() {
   toast("Você saiu da conta.");
 }
 
+/* CATÁLOGO, AVALIAÇÕES E FAVORITOS */
 function averageRating(id) {
   const list = reviews[id] || [];
   if(!list.length) {
@@ -526,7 +532,7 @@ function renderFavorites() {
     '<div class="empty">Você ainda não adicionou favoritos.</div>';
 }
 
-/* DETALHES: foto e seletor de tamanho */
+/* FICHA DO PRODUTO E AVALIAÇÕES */
 
 function inferProductBrand(product) {
   const name = product.name.toLowerCase();
@@ -718,6 +724,7 @@ function renderCart() {
   updateCount();
 }
 
+/* ENDEREÇOS, SUGESTÕES E MAPA DE ENTREGA */
 function validCoordinates(lat, lng) {
   return Number.isFinite(lat) && lat >= -90 && lat <= 90 &&
     Number.isFinite(lng) && lng >= -180 && lng <= 180;
@@ -1184,6 +1191,7 @@ function checkout() {
   showPage("orders");
 }
 
+/* PEDIDOS E ACOMPANHAMENTO DEMONSTRATIVO */
 function getTrackingStep(order) {
   if(!Number.isInteger(order.trackingStep)) return 0;
   return Math.max(0, Math.min(order.trackingStep, TRACKING_STEPS.length - 1));
@@ -1341,7 +1349,7 @@ function renderOrders() {
   `).join("") || '<div class="empty">Nenhuma compra realizada.</div>';
 }
 
-/* PAINEL ADMINISTRATIVO */
+/* PAINEL DO VENDEDOR: EDIÇÃO LOCAL DO CATÁLOGO */
 
 function saveProduct() {
   const name = $("productName").value.trim();
@@ -1511,7 +1519,7 @@ function clearNotifications() {
   renderNotifications();
 }
 
-/* CHAT */
+/* CHAT AUTOMÁTICO DE DEMONSTRAÇÃO */
 
 function renderChat() {
   $("chatContacts").innerHTML = Object.keys(chats).map(name => `
@@ -1630,7 +1638,7 @@ function getSupportReply(message) {
   return "Entendi. Posso ajudar com pedidos e rastreamento demonstrativo, entrega, produtos e tamanhos, cupons ou trocas. Qual desses assuntos você quer consultar?";
 }
 
-/* INICIALIZAÇÃO */
+/* INICIALIZAÇÃO: EVENTOS E PRIMEIRA RENDERIZAÇÃO */
 
 $("search").addEventListener("input",renderProducts);
 

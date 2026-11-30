@@ -1,3 +1,4 @@
+/* Estilos globais, componentes da loja e ajustes responsivos. */
 @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&display=swap');
 
 :root {
@@ -47,7 +48,6 @@ button:hover { transform: translateY(-2px); filter: brightness(1.12); }
 }
 
 .logo { color: white; font-size: 25px; font-weight: 900; text-decoration: none; white-space: nowrap; }
-.logo span { color: var(--red); }
 
 .header-search {
   display: flex;
@@ -521,7 +521,6 @@ select:focus-visible {
 }
 
 .logo { letter-spacing: -.055em; }
-.logo span { color: var(--cyan); }
 .header-search {
   max-width: 460px;
   background: #111a29;
@@ -672,7 +671,6 @@ main { max-width: 1320px; padding-top: 38px; }
 .tracking-stage.done { border-color: #62e5ff70; }
 .chat-contact.active { background: #153341; color: var(--cyan); }
 .message.mine { background: #263e55; }
-footer .logo span { color: var(--cyan); }
 
 @media (max-width: 850px) {
   .topbar { gap: 12px; }
@@ -725,7 +723,6 @@ body {
 }
 
 .logo { font-family: Georgia, serif; text-transform: uppercase; }
-.logo span { color: var(--neo); }
 
 .header-search {
   background: #16181d;
@@ -958,7 +955,6 @@ footer {
   background: #090a0d;
   border-top: 1px solid #24272d;
 }
-footer .logo span { color: var(--neo); }
 
 @media (max-width: 850px) {
   main {
@@ -1348,13 +1344,14 @@ footer .logo span { color: var(--neo); }
 .logo {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
 }
-.brand-mark {
-  width: 17px;
-  height: 20px;
+.brand-logo {
+  display: block;
+  width: 50px;
+  height: 50px;
+  object-fit: contain;
   flex: 0 0 auto;
-  color: var(--neo);
+  border-radius: 12px;
 }
 .search-icon {
   width: 20px;
