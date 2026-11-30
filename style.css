@@ -1019,8 +1019,10 @@ footer .logo span { color: var(--neo); }
   }
   .product-art img { max-height: 130px; }
   .product-info h3 { font-size: 12px; }
-  .product-actions { display: grid; }
-  .product-actions button:last-child { display: none; }
+  .product-actions {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
   .product-price { font-size: 16px; }
   footer { padding-bottom: 90px; }
 }

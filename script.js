@@ -434,7 +434,7 @@ function makeCard(p) {
           <button onclick="${sized ? `openDetail(${p.id})` : `addCart(${p.id})`}">
             ${sized ? "Escolher" : "Comprar"}
           </button>
-          <button onclick="openDetail(${p.id})">Ver</button>
+          <button onclick="openDetail(${p.id})">Detalhes</button>
         </div>
       </div>
     </article>
@@ -1446,7 +1446,7 @@ function renderAdmin() {
         <small class="muted">${money(p.price)}</small>
       </span>
       <span>
-        <button class="small-btn" onclick="openDetail(${p.id})">Ver</button>
+        <button class="small-btn" onclick="openDetail(${p.id})">Ver detalhes</button>
         <button class="small-btn" onclick="editProduct(${p.id})">Editar</button>
         <button class="small-btn danger" onclick="deleteProduct(${p.id})">Excluir</button>
       </span>
