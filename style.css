@@ -1311,6 +1311,14 @@ footer .logo span { color: var(--neo); }
   .product-art > span { animation: none; }
 }
 
+.product-card[data-product-id="140"] {
+  background: #fff;
+  border-color: #fff;
+}
+.product-card[data-product-id="140"] .product-info h3 { color: #15171b; }
+.product-card[data-product-id="140"] .product-rating { color: #765000; }
+.product-card[data-product-id="140"] .product-price { color: #d92746; }
+
 .logo {
   display: inline-flex;
   align-items: center;

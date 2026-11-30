@@ -409,7 +409,7 @@ function makeCard(p) {
   const isFavorite = favorites.includes(p.id);
 
   return `
-    <article class="product-card">
+    <article class="product-card" data-product-id="${p.id}">
       <div class="product-art ${photo(p) ? "has-img" : ""}">
         <span>${art(p)}</span>
         <button class="favorite-button" type="button"
