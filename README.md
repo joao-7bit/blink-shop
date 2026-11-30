@@ -37,9 +37,19 @@ O HTML principal carrega `style.css`, `imagens.js` e `script.js`. Os arquivos so
 - Rastreamento simulado, notificações e chat automático.
 - Layout responsivo para computadores e celulares.
 
-## Explicação curta para apresentação
+## Mini textos para apresentar
 
-> “O BlinkShop é um protótipo front-end de marketplace. O HTML define as telas, o CSS controla a aparência e a responsividade, e o JavaScript implementa as interações. Como o projeto não tem servidor, os dados ficam no navegador e pagamentos ou pedidos não são reais.”
+**Abertura:** “O BlinkShop é um protótipo de marketplace. Ele demonstra como uma loja online pode organizar produtos, contas, carrinho e pedidos.”
+
+**HTML:** “O HTML monta as telas e os elementos que aparecem para o usuário, como catálogo, formulários e detalhes dos produtos.”
+
+**CSS:** “O CSS define as cores, o espaçamento e a aparência dos componentes. Também adapta a interface para telas menores.”
+
+**JavaScript:** “O JavaScript dá comportamento à página: busca e filtros de produtos, carrinho, endereços, avaliações e painel demonstrativo do vendedor.”
+
+**Dados:** “Como o projeto não tem servidor, as informações de demonstração ficam no armazenamento local do navegador. Não há pagamento nem autenticação reais.”
+
+**Ferramenta de apoio:** “Usei o Copilot como apoio para implementar e organizar algumas partes. O README me ajuda a explicar a função de cada arquivo e as limitações do protótipo.”
 
 ## Limitações da demonstração
 
