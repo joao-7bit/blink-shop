@@ -1,6 +1,12 @@
 /* DADOS BASE DO CATÁLOGO */
 const DEFAULT_STORE_COLOR = "#d8ff45";
 const DEFAULT_STORE_LOGO = new URL("assets/blink-shop-logo.png", document.currentScript.src).href;
+const DEMO_STORE_ID = "blinkshop-demo";
+const PRODUCT_MEDIA_DB = "blink-shop-product-media";
+const PRODUCT_MEDIA_STORE = "product-media";
+const MAX_PRODUCT_IMAGE_BYTES = 8 * 1024 * 1024;
+const MAX_PRODUCT_VIDEO_BYTES = 20 * 1024 * 1024;
+const MAX_PRODUCT_VIDEO_SECONDS = 30;
 const SIZES = ["P","M","G"];
 const SHOE_SIZES = ["38","39","40","41","42","43"];
 
@@ -93,9 +99,20 @@ let currentAccount = savedAccount &&
   ["cliente","vendedor"].includes(savedAccount.role)
     ? savedAccount
     : null;
+if(currentAccount?.role === "vendedor" && !currentAccount.storeId) {
+  currentAccount.storeId = sellerStoreId(currentAccount);
+  localStorage.setItem("blink_accountSession",JSON.stringify(currentAccount));
+}
 let authMode = "login";
 let pendingStoreLogoData = "";
 let storeLogoReadToken = 0;
+let productMediaDbPromise = null;
+let pendingProductMedia = null;
+let pendingProductMediaPreviewUrl = "";
+let removeProductMediaOnSave = false;
+let productMediaValidationToken = 0;
+let productMediaValidationPending = false;
+const productMediaUrls = new Map();
 
 /* Quem já tinha produtos salvos recebe os novos sem perder nada */
 initialProducts.forEach(item => {
@@ -104,9 +121,25 @@ initialProducts.forEach(item => {
   else if(item.imgKey) saved.imgKey = item.imgKey;
 });
 
+const initialProductIds = new Set(initialProducts.map(product => product.id));
+const legacySellerAccounts = accountUsers.filter(user => user?.role === "vendedor");
+products.forEach(product => {
+  if(product.storeId) return;
+  if(initialProductIds.has(product.id)) {
+    product.storeId = DEMO_STORE_ID;
+  } else if(currentAccount?.role === "vendedor") {
+    product.storeId = currentAccount.storeId;
+  } else if(legacySellerAccounts.length === 1) {
+    product.storeId = accountProfile(legacySellerAccounts[0]).storeId;
+  } else {
+    product.storeId = DEMO_STORE_ID;
+  }
+});
+
 let category = "Todas";
 let currentProduct = null;
 let selectedSize = null;
+let selectedStoreId = null;
 let activeChat = "Loja BlinkShop";
 const typingChats = new Map();
 let couponRate = 0;
@@ -148,12 +181,63 @@ function safe(value) {
   })[char]);
 }
 
+function classifyProductMedia(file) {
+  const extension = file.name.toLowerCase().match(/\.[^.]+$/)?.[0] || "";
+  const types = [
+    {mime:"image/jpeg", kind:"image", extensions:[".jpg",".jpeg"]},
+    {mime:"image/png", kind:"image", extensions:[".png"]},
+    {mime:"image/webp", kind:"image", extensions:[".webp"]},
+    {mime:"video/mp4", kind:"video", extensions:[".mp4"]},
+    {mime:"video/webm", kind:"video", extensions:[".webm"]},
+    {mime:"video/quicktime", kind:"video", extensions:[".mov"]}
+  ];
+  return types.find(type => type.mime === file.type || type.extensions.includes(extension)) || null;
+}
+
+function getVideoDuration(file) {
+  return new Promise((resolve,reject) => {
+    const video = document.createElement("video");
+    const url = URL.createObjectURL(file);
+    const timeout = setTimeout(() => finish(new Error("Não foi possível verificar a duração do vídeo.")),10000);
+    let completed = false;
+
+    function finish(error,duration) {
+      if(completed) return;
+      completed = true;
+      clearTimeout(timeout);
+      video.onloadedmetadata = null;
+      video.onerror = null;
+      video.removeAttribute("src");
+      URL.revokeObjectURL(url);
+      if(error) reject(error);
+      else resolve(duration);
+    }
+
+    video.preload = "metadata";
+    video.onloadedmetadata = () => finish(null,video.duration);
+    video.onerror = () => finish(new Error("Não foi possível ler este vídeo. Escolha outro arquivo."));
+    video.src = url;
+  });
+}
+
 const hasSizes = p => Array.isArray(p.sizes) && p.sizes.length > 0;
-const photo = p => p.imgKey ? IMG[p.imgKey] : null;
-const art = p => photo(p) ? `<img src="${safe(photo(p))}" alt="${safe(p.name)}">` : safe(p.emoji);
+const storedProductMediaUrl = p => p.mediaId ? productMediaUrls.get(p.mediaId) || "" : "";
+const photo = p => p.mediaType === "video"
+  ? null
+  : p.mediaType === "image"
+    ? storedProductMediaUrl(p) || null
+    : p.imgKey ? IMG[p.imgKey] || null : null;
+const productVideo = p => p.mediaType === "video" ? storedProductMediaUrl(p) : "";
+const productHasMedia = p => Boolean(photo(p) || productVideo(p));
+const art = p => {
+  const video = productVideo(p);
+  if(video) return `<video src="${safe(video)}" controls preload="metadata" playsinline aria-label="Vídeo de ${safe(p.name)}"></video>`;
+  const image = photo(p);
+  return image ? `<img src="${safe(image)}" alt="${safe(p.name)}">` : safe(p.emoji);
+};
 const sameLine = (item, id, size) => item.id === id && (item.size || "") === (size || "");
 
-products = products.filter(p => !p.imgKey || photo(p));
+products = products.filter(p => p.mediaId || !p.imgKey || photo(p));
 favorites = favorites.filter(id => products.some(p => p.id === id));
 cart = cart.filter(item => products.some(p => p.id === item.id));
 
@@ -166,6 +250,209 @@ function save() {
   Object.entries(data).forEach(([key,value]) => {
     localStorage.setItem("blink_" + key, JSON.stringify(value));
   });
+}
+
+function openProductMediaDatabase() {
+  if(!window.indexedDB) {
+    throw new Error("Este navegador não oferece armazenamento para fotos e vídeos de produtos.");
+  }
+  if(!productMediaDbPromise) {
+    productMediaDbPromise = new Promise((resolve,reject) => {
+      const request = indexedDB.open(PRODUCT_MEDIA_DB,1);
+      request.onupgradeneeded = () => {
+        const database = request.result;
+        if(!database.objectStoreNames.contains(PRODUCT_MEDIA_STORE)) {
+          database.createObjectStore(PRODUCT_MEDIA_STORE,{keyPath:"id"});
+        }
+      };
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error || new Error("Não foi possível abrir o armazenamento de mídia."));
+      request.onblocked = () => reject(new Error("O armazenamento de mídia está ocupado em outra aba."));
+    }).catch(error => {
+      productMediaDbPromise = null;
+      throw error;
+    });
+  }
+  return productMediaDbPromise;
+}
+
+async function storeProductMedia(record) {
+  const database = await openProductMediaDatabase();
+  return new Promise((resolve,reject) => {
+    const transaction = database.transaction(PRODUCT_MEDIA_STORE,"readwrite");
+    transaction.objectStore(PRODUCT_MEDIA_STORE).put(record);
+    transaction.oncomplete = resolve;
+    transaction.onerror = () => reject(transaction.error || new Error("Não foi possível salvar a mídia do produto."));
+    transaction.onabort = () => reject(transaction.error || new Error("O salvamento da mídia do produto foi cancelado."));
+  });
+}
+
+async function readProductMedia() {
+  const database = await openProductMediaDatabase();
+  return new Promise((resolve,reject) => {
+    const transaction = database.transaction(PRODUCT_MEDIA_STORE,"readonly");
+    const request = transaction.objectStore(PRODUCT_MEDIA_STORE).getAll();
+    let records = [];
+    request.onsuccess = () => { records = request.result || []; };
+    request.onerror = () => reject(request.error || new Error("Não foi possível ler as mídias dos produtos."));
+    transaction.oncomplete = () => resolve(records);
+    transaction.onerror = () => reject(transaction.error || new Error("Não foi possível ler as mídias dos produtos."));
+    transaction.onabort = () => reject(transaction.error || new Error("A leitura das mídias foi cancelada."));
+  });
+}
+
+async function deleteStoredProductMedia(mediaId) {
+  const database = await openProductMediaDatabase();
+  return new Promise((resolve,reject) => {
+    const transaction = database.transaction(PRODUCT_MEDIA_STORE,"readwrite");
+    transaction.objectStore(PRODUCT_MEDIA_STORE).delete(mediaId);
+    transaction.oncomplete = resolve;
+    transaction.onerror = () => reject(transaction.error || new Error("Não foi possível remover a mídia antiga."));
+    transaction.onabort = () => reject(transaction.error || new Error("A remoção da mídia antiga foi cancelada."));
+  });
+}
+
+async function restoreProductMedia() {
+  if(!products.some(product => product.mediaId)) return;
+  const records = await readProductMedia();
+  const mediaById = new Map(records.map(record => [record.id,record]));
+  products.forEach(product => {
+    const record = mediaById.get(product.mediaId);
+    if(record && record.blob instanceof Blob) {
+      productMediaUrls.set(product.mediaId,URL.createObjectURL(record.blob));
+    }
+  });
+  renderProducts();
+  renderFavorites();
+  renderAdmin();
+  if(editingId !== null) showExistingProductMedia();
+  if(currentProduct && $("detail").classList.contains("active")) {
+    openDetail(currentProduct.id);
+  }
+}
+
+function showProductMediaPreview(url,kind,name) {
+  const image = $("productMediaPreviewImage");
+  const video = $("productMediaPreviewVideo");
+  image.hidden = kind !== "image";
+  video.hidden = kind !== "video";
+  image.removeAttribute("src");
+  video.pause();
+  video.removeAttribute("src");
+  if(kind === "image") image.src = url;
+  else {
+    video.src = url;
+    video.load();
+  }
+  $("productMediaPreviewName").textContent = name || "";
+  $("productMediaPreviewRow").hidden = false;
+}
+
+function clearProductMediaPreview() {
+  const image = $("productMediaPreviewImage");
+  const video = $("productMediaPreviewVideo");
+  image.removeAttribute("src");
+  image.hidden = true;
+  video.pause();
+  video.removeAttribute("src");
+  video.load();
+  video.hidden = true;
+  $("productMediaPreviewName").textContent = "";
+  $("productMediaPreviewRow").hidden = true;
+}
+
+function setProductMediaMessage(text,isError = false) {
+  $("productMediaMessage").textContent = text;
+  $("productMediaMessage").classList.toggle("error",isError);
+}
+
+function showExistingProductMedia() {
+  const product = products.find(item => item.id === editingId);
+  const url = product?.mediaId ? productMediaUrls.get(product.mediaId) : "";
+  if(url) showProductMediaPreview(url,product.mediaType,product.mediaName);
+}
+
+async function handleProductMediaChange() {
+  const validationToken = ++productMediaValidationToken;
+  productMediaValidationPending = false;
+  if(pendingProductMediaPreviewUrl) URL.revokeObjectURL(pendingProductMediaPreviewUrl);
+  pendingProductMediaPreviewUrl = "";
+  pendingProductMedia = null;
+  removeProductMediaOnSave = false;
+  clearProductMediaPreview();
+  $("productMediaMessage").classList.remove("error");
+
+  const file = $("productMedia").files?.[0];
+  if(!file) {
+    setProductMediaMessage("Escolha uma foto ou vídeo do computador ou celular.");
+    showExistingProductMedia();
+    return;
+  }
+
+  const info = classifyProductMedia(file);
+  if(!info) {
+    $("productMedia").value = "";
+    setProductMediaMessage("Use uma imagem PNG, JPG ou WebP, ou um vídeo MP4, WebM ou MOV.",true);
+    showExistingProductMedia();
+    return;
+  }
+
+  const maximum = info.kind === "video" ? MAX_PRODUCT_VIDEO_BYTES : MAX_PRODUCT_IMAGE_BYTES;
+  if(file.size > maximum) {
+    $("productMedia").value = "";
+    const limit = info.kind === "video" ? "20 MB" : "8 MB";
+    setProductMediaMessage(`O arquivo excede o limite de ${limit}. Escolha outro arquivo.`,true);
+    showExistingProductMedia();
+    return;
+  }
+
+  if(info.kind === "video") {
+    productMediaValidationPending = true;
+    setProductMediaMessage("Verificando a duração do vídeo...");
+    try {
+      const duration = await getVideoDuration(file);
+      if(validationToken !== productMediaValidationToken || $("productMedia").files?.[0] !== file) return;
+      productMediaValidationPending = false;
+      if(!Number.isFinite(duration) || duration > MAX_PRODUCT_VIDEO_SECONDS) {
+        $("productMedia").value = "";
+        setProductMediaMessage("O vídeo deve ter no máximo 30 segundos. Escolha outro arquivo.",true);
+        showExistingProductMedia();
+        return;
+      }
+    } catch(error) {
+      if(validationToken !== productMediaValidationToken || $("productMedia").files?.[0] !== file) return;
+      productMediaValidationPending = false;
+      $("productMedia").value = "";
+      setProductMediaMessage(error.message || "Não foi possível validar o vídeo.",true);
+      showExistingProductMedia();
+      return;
+    }
+  }
+
+  pendingProductMedia = {
+    file,
+    kind:info.kind,
+    mimeType:info.mime
+  };
+  pendingProductMediaPreviewUrl = URL.createObjectURL(file);
+  showProductMediaPreview(pendingProductMediaPreviewUrl,info.kind,file.name);
+  setProductMediaMessage(info.kind === "video"
+    ? "Vídeo pronto (até 30 segundos). Ele será salvo neste navegador."
+    : "Foto pronta. Ela será salva neste navegador.");
+}
+
+function clearProductMediaSelection() {
+  productMediaValidationToken++;
+  productMediaValidationPending = false;
+  if(pendingProductMediaPreviewUrl) URL.revokeObjectURL(pendingProductMediaPreviewUrl);
+  pendingProductMediaPreviewUrl = "";
+  pendingProductMedia = null;
+  $("productMedia").value = "";
+  removeProductMediaOnSave = true;
+  clearProductMediaPreview();
+  setProductMediaMessage(editingId === null
+    ? "A mídia foi removida do formulário."
+    : "A mídia atual será removida quando você salvar.");
 }
 
 function toast(message) {
@@ -217,6 +504,14 @@ function showPage(id) {
   if(id === "chat") renderChat();
   if(id === "admin") renderAdmin();
   if(id === "account") renderAccount();
+  if(id === "home") {
+    if(selectedStoreId) {
+      renderCategories();
+      renderProducts();
+    } else {
+      renderStoreDirectory();
+    }
+  }
 
   window.scrollTo({top:0,behavior:"smooth"});
 }
@@ -413,8 +708,70 @@ function renderAccount() {
   $("accountStoreColorSwatch").style.backgroundColor = storeColor;
   $("accountStoreColorLabel").textContent = storeColor;
   $("accountProfileDescription").textContent = isSeller
-    ? "Perfil de vendedor demonstrativo. Esta loja não possui servidor nem ferramentas reais de publicação."
+    ? "Sua loja começa sem produtos. Publique seus anúncios na aba Vender; eles ficam separados do catálogo de outras lojas neste navegador."
     : "Sua conta de cliente fica salva somente neste navegador.";
+
+  renderAccountSwitcher();
+}
+
+function renderAccountSwitcher() {
+  const list = $("accountSwitcherList");
+  if(!list) return;
+
+  const otherAccounts = accountUsers.filter(user =>
+    user && typeof user.email === "string" && typeof user.name === "string"
+  );
+  $("accountCountLabel").textContent = `${otherAccounts.length} ${otherAccounts.length === 1 ? "conta" : "contas"}`;
+
+  list.innerHTML = otherAccounts.map(user => {
+    const active = currentAccount?.email.toLowerCase() === user.email.toLowerCase();
+    const initial = user.name.trim().charAt(0).toUpperCase() || "?";
+    return `
+      <button class="account-switcher-item ${active ? "active" : ""}" type="button"
+        data-email="${safe(user.email)}" onclick="switchAccount(this.dataset.email)" ${active ? 'aria-current="true"' : ""}>
+        <span class="account-switcher-avatar">${safe(initial)}</span>
+        <span class="account-switcher-copy">
+          <strong>${safe(user.name)}</strong>
+          <small>${safe(user.email)} · ${user.role === "vendedor" ? "Vendedor" : "Cliente"}</small>
+        </span>
+        <span>${active ? "ATIVA" : "USAR"}</span>
+      </button>
+    `;
+  }).join("");
+}
+
+function switchAccount(email) {
+  const user = accountUsers.find(item =>
+    item && typeof item.email === "string" &&
+    item.email.toLowerCase() === String(email).trim().toLowerCase()
+  );
+  if(!user) {
+    toast("Esta conta não foi encontrada.");
+    return;
+  }
+  if(currentAccount?.email?.toLowerCase() === user.email.toLowerCase()) {
+    toast("Esta conta já está ativa.");
+    return;
+  }
+
+  currentAccount = accountProfile(user);
+  localStorage.setItem("blink_accountSession", JSON.stringify(currentAccount));
+  renderAccount();
+  renderStoreDirectory();
+  showPage(currentAccount.role === "vendedor" ? "admin" : "home");
+  toast(`Você trocou para ${currentAccount.name}.`);
+}
+
+function addAnotherAccount() {
+  localStorage.removeItem("blink_accountSession");
+  currentAccount = null;
+  authMode = "login";
+  $("authEmail").value = "";
+  $("authPassword").value = "";
+  $("accountMessage").textContent = "";
+  renderAccount();
+  showPage("account");
+  toast("Escolha uma conta salva ou cadastre uma nova.");
 }
 
 function bytesToHex(bytes) {
@@ -455,10 +812,23 @@ function accountProfile(user) {
     name: user.name,
     email: user.email,
     role: user.role,
+    storeId: user.role === "vendedor" ? sellerStoreId(user) : "",
     storeName: user.storeName || "",
     storeLogo: normalizeStoreLogo(user.storeLogo),
     storeColor: normalizeStoreColor(user.storeColor)
   };
+}
+
+function sellerStoreId(user) {
+  if(user.storeId) return user.storeId;
+  return `seller-${String(user.email || "").trim().toLowerCase()}`;
+}
+
+function createStoreId() {
+  const suffix = window.crypto?.randomUUID
+    ? crypto.randomUUID()
+    : `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+  return `store-${suffix}`;
 }
 
 async function submitAccount(event) {
@@ -508,6 +878,7 @@ async function submitAccount(event) {
         name,
         email,
         role,
+        storeId: role === "vendedor" ? createStoreId() : "",
         storeName: role === "vendedor" ? storeName : "",
         storeLogo: role === "vendedor" ? pendingStoreLogoData : "",
         storeColor: role === "vendedor"
@@ -524,7 +895,8 @@ async function submitAccount(event) {
       localStorage.setItem("blink_accountSession", JSON.stringify(currentAccount));
       clearSellerStoreLogo();
       renderAccount();
-      showPage("home");
+      renderStoreDirectory();
+      showPage(role === "vendedor" ? "admin" : "home");
       toast("Conta demonstrativa criada.");
       return;
     }
@@ -544,7 +916,8 @@ async function submitAccount(event) {
     currentAccount = accountProfile(user);
     localStorage.setItem("blink_accountSession", JSON.stringify(currentAccount));
     renderAccount();
-    showPage("home");
+    renderStoreDirectory();
+    showPage(currentAccount.role === "vendedor" ? "admin" : "home");
     toast("Você entrou na sua conta.");
   } catch(error) {
     message.textContent = error instanceof Error
@@ -559,6 +932,8 @@ async function submitAccount(event) {
 function logoutAccount() {
   localStorage.removeItem("blink_accountSession");
   currentAccount = null;
+  selectedStoreId = null;
+  category = "Todas";
   authMode = "login";
   renderAccount();
   showPage("account");
@@ -575,13 +950,106 @@ function averageRating(id) {
   return list.reduce((sum,r) => sum + r.stars,0) / list.length;
 }
 
+function productsForStore(storeId) {
+  return products.filter(product => product.storeId === storeId);
+}
+
+function getStoresWithProducts() {
+  const stores = new Map([
+    [DEMO_STORE_ID,{
+      id:DEMO_STORE_ID,
+      name:"BlinkShop",
+      logo:DEFAULT_STORE_LOGO,
+      color:DEFAULT_STORE_COLOR,
+      description:"Catálogo de demonstração"
+    }]
+  ]);
+
+  accountUsers.filter(user => user?.role === "vendedor").forEach(user => {
+    const id = sellerStoreId(user);
+    stores.set(id,{
+      id,
+      name:user.storeName || "Loja do vendedor",
+      logo:normalizeStoreLogo(user.storeLogo) || DEFAULT_STORE_LOGO,
+      color:normalizeStoreColor(user.storeColor),
+      description:"Loja independente"
+    });
+  });
+
+  if(currentAccount?.role === "vendedor" && !stores.has(currentAccount.storeId)) {
+    stores.set(currentAccount.storeId,{
+      id:currentAccount.storeId,
+      name:currentAccount.storeName || "Loja do vendedor",
+      logo:normalizeStoreLogo(currentAccount.storeLogo) || DEFAULT_STORE_LOGO,
+      color:normalizeStoreColor(currentAccount.storeColor),
+      description:"Loja independente"
+    });
+  }
+
+  return Array.from(stores.values())
+    .map(store => ({...store,count:productsForStore(store.id).length}))
+    .filter(store => store.count > 0);
+}
+
+function renderStoreDirectory() {
+  const stores = getStoresWithProducts();
+  $("storeDirectory").innerHTML = stores.map(store => `
+    <article class="store-card" style="--store-accent:${safe(store.color)}">
+      <img class="store-card-logo" src="${safe(store.logo)}" alt="Logo da loja ${safe(store.name)}">
+      <div class="store-card-info">
+        <h3>${safe(store.name)}</h3>
+        <p>${safe(store.description)}</p>
+        <small>${store.count} ${store.count === 1 ? "produto" : "produtos"}</small>
+      </div>
+      <button class="primary" type="button" data-open-store="${safe(store.id)}">Ver loja</button>
+    </article>
+  `).join("") || '<div class="empty">Nenhuma loja publicou produtos ainda.</div>';
+}
+
+function showStore(storeId) {
+  const store = getStoresWithProducts().find(item => item.id === storeId);
+  if(!store) {
+    toast("Esta loja ainda não tem produtos publicados.");
+    showStores();
+    return;
+  }
+
+  selectedStoreId = store.id;
+  category = "Todas";
+  $("storeDirectoryView").hidden = true;
+  $("storeCatalogView").hidden = false;
+  $("storeCatalogTitle").textContent = `Produtos da ${store.name}`;
+  $("activeStoreHeader").innerHTML = `
+    <img class="active-store-logo" src="${safe(store.logo)}" alt="Logo da loja ${safe(store.name)}">
+    <div>
+      <span class="eyebrow">LOJA</span>
+      <h2>${safe(store.name)}</h2>
+      <p class="muted">${store.count} ${store.count === 1 ? "produto publicado" : "produtos publicados"}</p>
+    </div>
+  `;
+  renderCategories();
+  renderProducts();
+  window.scrollTo({top:0,behavior:"smooth"});
+}
+
+function showStores() {
+  selectedStoreId = null;
+  category = "Todas";
+  $("storeCatalogView").hidden = true;
+  $("storeDirectoryView").hidden = false;
+  renderStoreDirectory();
+  renderCategories();
+  window.scrollTo({top:0,behavior:"smooth"});
+}
+
 function makeCard(p) {
   const sized = hasSizes(p);
   const isFavorite = favorites.includes(p.id);
+  const mediaClass = photo(p) ? "has-img" : productVideo(p) ? "has-video" : "";
 
   return `
     <article class="product-card" data-product-id="${p.id}">
-      <div class="product-art ${photo(p) ? "has-img" : ""}">
+      <div class="product-art ${mediaClass}">
         <span>${art(p)}</span>
         <button class="favorite-button" type="button"
           aria-label="${isFavorite ? "Remover" : "Adicionar"} ${safe(p.name)} ${isFavorite ? "dos" : "aos"} favoritos"
@@ -597,7 +1065,7 @@ function makeCard(p) {
           ★ ${averageRating(p.id).toFixed(1)}
           · ${(reviews[p.id] || []).length} avaliações
         </div>
-        ${sized ? `<small class="muted">Tamanhos ${p.sizes.join(", ")}</small>` : ""}
+        ${sized ? `<small class="muted">Tamanhos ${p.sizes.map(safe).join(", ")}</small>` : ""}
 
         <div class="product-price">${money(p.price)}</div>
 
@@ -613,14 +1081,14 @@ function makeCard(p) {
 }
 
 function renderCategories() {
+  const storeProducts = selectedStoreId ? productsForStore(selectedStoreId) : [];
   const categories = [
     "Todas",
-    ...new Set(products.map(p => p.cat))
+    ...new Set(storeProducts.map(p => p.cat))
   ];
 
   $("categories").innerHTML = categories.map(cat => `
-    <button class="${category === cat ? "active" : ""}"
-      onclick="setCategory('${safe(cat)}')">
+    <button class="${category === cat ? "active" : ""}" data-category="${safe(cat)}">
       ${safe(cat)}
     </button>
   `).join("");
@@ -633,12 +1101,24 @@ function setCategory(value) {
 }
 
 function renderProducts() {
+  if(!selectedStoreId) {
+    $("storeCatalogView").hidden = true;
+    $("storeDirectoryView").hidden = false;
+    renderStoreDirectory();
+    return;
+  }
+
+  if(!getStoresWithProducts().some(store => store.id === selectedStoreId)) {
+    showStores();
+    return;
+  }
+
   const term = $("search").value.toLowerCase().trim();
   const sort = $("sortBy").value;
 
-  let list = products.filter(p =>
+  let list = productsForStore(selectedStoreId).filter(p =>
     (category === "Todas" || p.cat === category) &&
-    (p.name + " " + p.cat + " " + (p.description || ""))
+    (p.name + " " + p.cat + " " + (p.description || "") + " " + (p.brand || ""))
       .toLowerCase().includes(term)
   );
 
@@ -730,12 +1210,16 @@ function inferProductColor(product) {
 }
 
 function productSpecifications(product) {
+  const store = getStoresWithProducts().find(item => item.id === product.storeId);
   return [
+    ["Loja", store?.name || "BlinkShop"],
     ["Marca", product.brand || inferProductBrand(product) || "Não informada"],
     ["Modelo / referência", product.model || product.name],
     ["Categoria", product.cat || "Não informada"],
     ["Cor", inferProductColor(product) || "Não informada"],
     ["Material", product.material],
+    ["Tecido", product.fabric],
+    ["Tamanhos", hasSizes(product) ? product.sizes.join(", ") : ""],
     ["Condição", product.condition],
     ["Garantia", product.warranty]
   ].filter(([,value]) => typeof value === "string" && value.trim());
@@ -746,11 +1230,11 @@ function openDetail(id) {
   if(!currentProduct) return;
 
   const p = currentProduct;
-  selectedSize = hasSizes(p) ? "M" : null;
+  selectedSize = hasSizes(p) ? p.sizes[0] : null;
 
   $("detailContent").innerHTML = `
     <div class="panel detail-product">
-      <div class="detail-art ${photo(p) ? "has-img" : ""}">${art(p)}</div>
+      <div class="detail-art ${photo(p) ? "has-img" : productVideo(p) ? "has-video" : ""}">${art(p)}</div>
       <div>
         <span class="eyebrow">${safe(p.cat)}</span>
         <h2>${safe(p.name)}</h2>
@@ -788,7 +1272,7 @@ function renderSizes() {
     <div class="sizes">
       ${currentProduct.sizes.map(s => `
         <button class="size-btn ${s === selectedSize ? "active" : ""}"
-          onclick="setSize('${s}')">${s}</button>
+          type="button" data-size="${safe(s)}">${safe(s)}</button>
       `).join("")}
     </div>
   ` : "";
@@ -861,6 +1345,7 @@ function renderCart() {
       <div class="line">
         <span class="cart-item">
           ${photo(p) ? `<img class="thumb" src="${safe(photo(p))}" alt="">`
+                  : productVideo(p) ? '<span class="thumb-video" aria-label="Vídeo do produto">▶</span>'
                   : `<span class="thumb-emoji">${safe(p.emoji)}</span>`}
           <span>
             <b>${safe(p.name)}</b>
@@ -1516,86 +2001,297 @@ function renderOrders() {
 
 /* PAINEL DO VENDEDOR: EDIÇÃO LOCAL DO CATÁLOGO */
 
-function saveProduct() {
-  const name = $("productName").value.trim();
-  const price = Number($("productPrice").value);
-  const emoji = $("productEmoji").value.trim() || "🛍️";
-  const cat = $("productCategory").value.trim() || "Outros";
-  const description = $("productDescription").value.trim();
-  const brand = $("productBrand").value.trim();
-  const model = $("productModel").value.trim();
-  const color = $("productColor").value.trim();
-  const material = $("productMaterial").value.trim();
-  const condition = $("productCondition").value.trim();
-  const warranty = $("productWarranty").value.trim();
+const PRODUCT_CHOICE_FIELDS = [
+  ["productBrand","productBrandCustom"],
+  ["productModel","productModelCustom"],
+  ["productColor","productColorCustom"],
+  ["productMaterial","productMaterialCustom"],
+  ["productFabric","productFabricCustom"],
+  ["productCondition","productConditionCustom"],
+  ["productWarranty","productWarrantyCustom"]
+];
 
-  if(!name || !Number.isFinite(price) || price <= 0) {
-    toast("Preencha nome e preço corretamente.");
+function updateProductCategoryField() {
+  const isCustom = $("productCategory").value === "__other";
+  $("customProductCategoryRow").hidden = !isCustom;
+  $("productCustomCategory").required = isCustom;
+  if(!isCustom) $("productCustomCategory").value = "";
+}
+
+function updateProductChoiceField(selectId,customInputId) {
+  const isCustom = $(selectId).value === "__other";
+  $(customInputId).hidden = !isCustom;
+  if(!isCustom) $(customInputId).value = "";
+}
+
+function getProductChoiceValue(selectId,customInputId) {
+  return $(selectId).value === "__other"
+    ? $(customInputId).value.trim()
+    : $(selectId).value.trim();
+}
+
+function setProductChoiceValue(selectId,customInputId,value) {
+  const select = $(selectId);
+  const matchingOption = Array.from(select.options)
+    .some(option => option.value === value && option.value !== "__other");
+  select.value = !value ? "" : matchingOption ? value : "__other";
+  $(customInputId).value = value && !matchingOption ? value : "";
+  updateProductChoiceField(selectId,customInputId);
+}
+
+function updateProductSizesField() {
+  const isCustom = $("productSizesPreset").value === "__other";
+  $("productSizes").hidden = !isCustom;
+  if(!isCustom) $("productSizes").value = "";
+}
+
+function setProductSizesValue(sizes) {
+  const value = Array.isArray(sizes) ? sizes.join(", ") : "";
+  const preset = Array.from($("productSizesPreset").options)
+    .some(option => option.value === value && option.value !== "__other");
+  $("productSizesPreset").value = !value ? "" : preset ? value : "__other";
+  $("productSizes").value = preset ? "" : value;
+  updateProductSizesField();
+}
+
+async function saveProduct() {
+  if(currentAccount?.role !== "vendedor") {
+    toast("Somente uma conta de vendedor pode publicar produtos.");
+    return;
+  }
+  if(productMediaValidationPending) {
+    $("productFormMessage").textContent = "Aguarde a validação da duração do vídeo.";
+    $("productFormMessage").classList.remove("error");
+    toast("Aguarde a validação do vídeo.");
     return;
   }
 
-  if(editingId !== null) {
-    const product = products.find(p => p.id === editingId);
+  const name = $("productName").value.trim();
+  const price = Number($("productPrice").value);
+  const emoji = $("productEmoji").value.trim() || "🛍️";
+  const selectedCategory = $("productCategory").value.trim();
+  const cat = selectedCategory === "__other"
+    ? $("productCustomCategory").value.trim()
+    : selectedCategory || "Outros";
+  const description = $("productDescription").value.trim();
+  const brand = getProductChoiceValue("productBrand","productBrandCustom");
+  const model = getProductChoiceValue("productModel","productModelCustom");
+  const color = getProductChoiceValue("productColor","productColorCustom");
+  const material = getProductChoiceValue("productMaterial","productMaterialCustom");
+  const fabric = getProductChoiceValue("productFabric","productFabricCustom");
+  const condition = getProductChoiceValue("productCondition","productConditionCustom");
+  const warranty = getProductChoiceValue("productWarranty","productWarrantyCustom");
+  const sizesValue = $("productSizesPreset").value === "__other"
+    ? $("productSizes").value
+    : $("productSizesPreset").value;
+  const sizes = [...new Set(sizesValue.split(",").map(size => size.trim()).filter(Boolean))];
 
-    if(product) {
-      Object.assign(product,{
-        name,price,emoji,cat,description,brand,model,color,material,condition,warranty
-      });
-    }
-  } else {
-    products.push({
-      id:Date.now(),
-      name,price,emoji,cat,description,brand,model,color,material,condition,warranty,rating:5
-    });
-
-    addNotification("Novo produto",`${name} foi adicionado ao catálogo.`);
+  if(!name || !Number.isFinite(price) || price <= 0) {
+    $("productFormMessage").textContent = "Preencha o nome e um preço maior que zero.";
+    $("productFormMessage").classList.add("error");
+    toast("Preencha nome e preço corretamente.");
+    return;
+  }
+  if(selectedCategory === "__other" && !cat) {
+    $("productFormMessage").textContent = "Informe o nome da nova categoria.";
+    $("productFormMessage").classList.add("error");
+    toast("Informe o nome da categoria.");
+    return;
   }
 
-  save();
+  const existingProduct = editingId !== null
+    ? products.find(product => product.id === editingId && product.storeId === currentAccount.storeId)
+    : null;
+  if(editingId !== null && !existingProduct) {
+    $("productFormMessage").textContent = "O produto que você está editando não foi encontrado.";
+    $("productFormMessage").classList.add("error");
+    toast("Não foi possível encontrar esse produto.");
+    return;
+  }
+
+  const previousProducts = products.map(product => ({
+    ...product,
+    sizes:Array.isArray(product.sizes) ? [...product.sizes] : product.sizes
+  }));
+  const previousNotifications = [...notifications];
+  const previousMediaId = existingProduct?.mediaId || "";
+  let newMediaId = "";
+  let newMediaUrl = "";
+  const saveButton = $("saveProductButton");
+  saveButton.disabled = true;
+  $("productFormMessage").textContent = "Salvando produto...";
+  $("productFormMessage").classList.remove("error");
+
+  try {
+    if(pendingProductMedia) {
+      newMediaId = `product-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+      await storeProductMedia({
+        id:newMediaId,
+        blob:new Blob([pendingProductMedia.file],{type:pendingProductMedia.mimeType}),
+        mimeType:pendingProductMedia.mimeType,
+        name:pendingProductMedia.file.name
+      });
+      newMediaUrl = URL.createObjectURL(pendingProductMedia.file);
+    }
+
+    const productValues = {
+      name,price,emoji,cat,description,brand,model,color,material,fabric,condition,warranty,sizes
+    };
+    if(newMediaId) {
+      Object.assign(productValues,{
+        mediaId:newMediaId,
+        mediaType:pendingProductMedia.kind,
+        mediaName:pendingProductMedia.file.name
+      });
+    }
+
+    if(existingProduct) {
+      Object.assign(existingProduct,productValues);
+      if(removeProductMediaOnSave && !newMediaId) {
+        delete existingProduct.mediaId;
+        delete existingProduct.mediaType;
+        delete existingProduct.mediaName;
+      }
+    } else {
+      products.push({
+        id:Date.now(),
+        storeId:currentAccount.storeId,
+        ...productValues,
+        rating:5
+      });
+      notifications.unshift({
+        id:Date.now() + Math.random(),
+        title:"Novo produto",
+        text:`${name} foi adicionado ao catálogo.`,
+        date:new Date().toLocaleString("pt-BR"),
+        read:false
+      });
+    }
+
+    save();
+  } catch(error) {
+    products = previousProducts;
+    notifications = previousNotifications;
+    if(newMediaId) {
+      if(newMediaUrl) URL.revokeObjectURL(newMediaUrl);
+      try {
+        await deleteStoredProductMedia(newMediaId);
+      } catch(cleanupError) {
+        console.error("Não foi possível limpar a mídia não publicada.",cleanupError);
+      }
+    }
+    $("productFormMessage").textContent = error.message || "Não foi possível salvar o produto.";
+    $("productFormMessage").classList.add("error");
+    toast("Não foi possível salvar o produto.");
+    saveButton.disabled = false;
+    return;
+  }
+
+  if(newMediaId) productMediaUrls.set(newMediaId,newMediaUrl);
+  updateNotificationCount();
+  let cleanupWarning = "";
+  if(previousMediaId && previousMediaId !== newMediaId &&
+    (newMediaId || removeProductMediaOnSave)) {
+    const previousUrl = productMediaUrls.get(previousMediaId);
+    if(previousUrl) URL.revokeObjectURL(previousUrl);
+    productMediaUrls.delete(previousMediaId);
+    try {
+      await deleteStoredProductMedia(previousMediaId);
+    } catch(error) {
+      console.error("Não foi possível remover a mídia substituída.",error);
+      cleanupWarning = "Produto salvo, mas não foi possível apagar a mídia anterior.";
+    }
+  }
+
+  saveButton.disabled = false;
   resetProductForm();
   renderCategories();
   renderProducts();
+  renderStoreDirectory();
   renderAdmin();
-  toast("Produto salvo!");
+  if(cleanupWarning) {
+    $("productFormMessage").textContent = cleanupWarning;
+    $("productFormMessage").classList.add("error");
+    toast(cleanupWarning);
+  } else {
+    toast("Produto salvo!");
+  }
 }
 
 function editProduct(id) {
-  const p = products.find(x => x.id === id);
+  if(currentAccount?.role !== "vendedor") return;
+  const p = products.find(x => x.id === id && x.storeId === currentAccount.storeId);
   if(!p) return;
 
+  resetProductForm();
   editingId = id;
 
   $("productName").value = p.name;
   $("productPrice").value = p.price;
   $("productEmoji").value = p.emoji;
-  $("productCategory").value = p.cat;
+  const hasPresetCategory = Array.from($("productCategory").options)
+    .some(option => option.value === p.cat && option.value !== "__other");
+  $("productCategory").value = hasPresetCategory ? p.cat : "__other";
+  $("productCustomCategory").value = hasPresetCategory ? "" : p.cat;
+  updateProductCategoryField();
   $("productDescription").value = p.description || "";
-  $("productBrand").value = p.brand || "";
-  $("productModel").value = p.model || "";
-  $("productColor").value = p.color || "";
-  $("productMaterial").value = p.material || "";
-  $("productCondition").value = p.condition || "";
-  $("productWarranty").value = p.warranty || "";
+  setProductChoiceValue("productBrand","productBrandCustom",p.brand || "");
+  setProductChoiceValue("productModel","productModelCustom",p.model || "");
+  setProductChoiceValue("productColor","productColorCustom",p.color || "");
+  setProductChoiceValue("productMaterial","productMaterialCustom",p.material || "");
+  setProductChoiceValue("productFabric","productFabricCustom",p.fabric || "");
+  setProductChoiceValue("productCondition","productConditionCustom",p.condition || "");
+  setProductChoiceValue("productWarranty","productWarrantyCustom",p.warranty || "");
+  setProductSizesValue(p.sizes);
   $("formTitle").textContent = "Editar produto";
+  $("productMedia").value = "";
+  showExistingProductMedia();
 
   window.scrollTo({top:0,behavior:"smooth"});
 }
 
 function resetProductForm() {
   editingId = null;
+  productMediaValidationToken++;
+  productMediaValidationPending = false;
+  if(pendingProductMediaPreviewUrl) URL.revokeObjectURL(pendingProductMediaPreviewUrl);
+  pendingProductMediaPreviewUrl = "";
+  pendingProductMedia = null;
+  removeProductMediaOnSave = false;
 
   [
-    "productName","productPrice","productEmoji","productCategory","productDescription",
-    "productBrand","productModel","productColor","productMaterial","productCondition","productWarranty"
-  ]
-    .forEach(id => $(id).value = "");
+    "productName","productPrice","productEmoji","productCategory","productCustomCategory",
+    "productDescription","productBrand","productBrandCustom","productModel","productModelCustom",
+    "productColor","productColorCustom","productMaterial","productMaterialCustom",
+    "productFabric","productFabricCustom","productCondition","productConditionCustom",
+    "productWarranty","productWarrantyCustom","productSizesPreset","productSizes"
+  ].forEach(id => $(id).value = "");
 
+  PRODUCT_CHOICE_FIELDS.forEach(([selectId,customInputId]) =>
+    updateProductChoiceField(selectId,customInputId)
+  );
+  updateProductSizesField();
+  $("productMedia").value = "";
+  clearProductMediaPreview();
+  setProductMediaMessage("Escolha uma foto ou vídeo do computador ou celular.");
+  $("productFormMessage").textContent = "";
+  $("productFormMessage").classList.remove("error");
+  updateProductCategoryField();
   $("formTitle").textContent = "Adicionar produto";
 }
 
-function deleteProduct(id) {
+async function deleteProduct(id) {
+  if(currentAccount?.role !== "vendedor") {
+    toast("Somente uma conta de vendedor pode remover produtos.");
+    return;
+  }
   if(!confirm("Deseja remover este produto?")) return;
 
+  const product = products.find(item => item.id === id && item.storeId === currentAccount.storeId);
+  if(!product) {
+    toast("Este produto não pertence à sua loja.");
+    return;
+  }
   products = products.filter(p => p.id !== id);
   favorites = favorites.filter(x => x !== id);
   cart = cart.filter(x => x.id !== id);
@@ -1603,17 +2299,35 @@ function deleteProduct(id) {
   save();
   renderCategories();
   renderProducts();
+  renderStoreDirectory();
   renderAdmin();
   updateCount();
+
+  if(product?.mediaId) {
+    const mediaUrl = productMediaUrls.get(product.mediaId);
+    if(mediaUrl) URL.revokeObjectURL(mediaUrl);
+    productMediaUrls.delete(product.mediaId);
+    try {
+      await deleteStoredProductMedia(product.mediaId);
+    } catch(error) {
+      console.error("Não foi possível remover a mídia do produto excluído.",error);
+      toast("Produto removido, mas não foi possível apagar a mídia salva.");
+      return;
+    }
+  }
+
   toast("Produto removido.");
 }
 
 function renderAdmin() {
-  $("statProducts").textContent = products.length;
+  const sellerProducts = currentAccount?.role === "vendedor"
+    ? productsForStore(currentAccount.storeId)
+    : [];
+  $("statProducts").textContent = sellerProducts.length;
   $("statOrders").textContent = orders.length;
   $("statFavorites").textContent = favorites.length;
 
-  $("adminProducts").innerHTML = products.map(p => `
+  $("adminProducts").innerHTML = sellerProducts.map(p => `
     <div class="line">
       <span>${safe(p.emoji)} <b>${safe(p.name)}</b><br>
         <small class="muted">${money(p.price)}</small>
@@ -1624,7 +2338,7 @@ function renderAdmin() {
         <button class="small-btn danger" onclick="deleteProduct(${p.id})">Excluir</button>
       </span>
     </div>
-  `).join("") || '<div class="empty">Nenhum produto cadastrado.</div>';
+  `).join("") || '<div class="empty">Sua loja ainda não tem produtos. Preencha o formulário acima para publicar o primeiro.</div>';
 }
 
 /* NOTIFICAÇÕES */
@@ -1807,6 +2521,18 @@ function getSupportReply(message) {
 
 $("search").addEventListener("input",renderProducts);
 $("authStoreLogo").addEventListener("change",handleSellerLogoChange);
+$("productMedia").addEventListener("change",handleProductMediaChange);
+$("productCategory").addEventListener("change",updateProductCategoryField);
+$("storeDirectory").addEventListener("click",event => {
+  const button = event.target.closest("[data-open-store]");
+  if(button) showStore(button.dataset.openStore);
+});
+PRODUCT_CHOICE_FIELDS.forEach(([selectId,customInputId]) => {
+  $(selectId).addEventListener("change",() =>
+    updateProductChoiceField(selectId,customInputId)
+  );
+});
+$("productSizesPreset").addEventListener("change",updateProductSizesField);
 
 $("chatInput").addEventListener("keydown",event => {
   if(event.key === "Enter") sendMessage();
@@ -1814,8 +2540,15 @@ $("chatInput").addEventListener("keydown",event => {
 
 save();
 renderCategories();
+renderStoreDirectory();
 renderProducts();
 updateCount();
 updateNotificationCount();
 renderAccount();
-showPage(currentAccount ? "home" : "account");
+showPage(currentAccount
+  ? currentAccount.role === "vendedor" ? "admin" : "home"
+  : "account");
+restoreProductMedia().catch(error => {
+  console.error("Não foi possível carregar as mídias dos produtos.",error);
+  toast("Não foi possível carregar algumas mídias salvas.");
+});
